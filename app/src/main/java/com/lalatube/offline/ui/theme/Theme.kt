@@ -67,6 +67,14 @@ private val DarkColors = darkColorScheme(
 @Composable
 fun LalaTubeTheme(
     themeMode: ThemeMode,
+    /**
+     * Paksa warna ikon status bar. `true` = ikon gelap (latar terang),
+     * `false` = ikon putih (latar gelap), `null` = ikuti tema.
+     *
+     * Dipakai halaman pemutar yang latar status bar-nya selalu hitam,
+     * supaya ikon tetap putih walau aplikasi sedang mode terang.
+     */
+    darkStatusBarIcons: Boolean? = null,
     content: @Composable () -> Unit,
 ) {
     val dark = when (themeMode) {
@@ -74,12 +82,13 @@ fun LalaTubeTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
+    val useDarkStatusBarIcons = darkStatusBarIcons ?: !dark
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
             WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = !dark
+                isAppearanceLightStatusBars = useDarkStatusBarIcons
                 isAppearanceLightNavigationBars = !dark
             }
         }

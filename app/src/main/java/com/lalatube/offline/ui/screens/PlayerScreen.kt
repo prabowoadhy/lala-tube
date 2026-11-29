@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,7 +69,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +88,7 @@ import androidx.media3.ui.PlayerView
 import com.lalatube.offline.data.Video
 import com.lalatube.offline.ui.components.ChannelAvatar
 import com.lalatube.offline.ui.theme.YouTubeRed
+import com.lalatube.offline.util.PlayerRemoteKeys
 import com.lalatube.offline.util.formatDuration
 import com.lalatube.offline.util.videoShuffleKey
 import kotlinx.coroutines.delay
@@ -114,7 +115,6 @@ fun PlayerScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val density = LocalDensity.current
     val currentIndex = queue.indexOfFirst { it.uri == video.uri }
     val nextVideo = if (currentIndex >= 0) queue.getOrNull(currentIndex + 1) else null
     // Seed per-video: kombinasi seed sesi + URI video yang diputar.
@@ -161,11 +161,14 @@ fun PlayerScreen(
     var ended by remember { mutableStateOf(false) }
     var countdown by remember { mutableIntStateOf(-1) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    /** Umpan balik ketuk dua kali: -1 mundur, +1 maju, 0 tidak ada. */
+    var seekHint by remember { mutableIntStateOf(0) }
 
     val latestOnProgress by rememberUpdatedState(onProgress)
     val latestOnPlayVideo by rememberUpdatedState(onPlayVideo)
     val latestUri by rememberUpdatedState(video.uri)
     val latestEnded by rememberUpdatedState(ended)
+    val latestNextVideo by rememberUpdatedState(nextVideo)
 
     fun saveProgress(completed: Boolean) {
         val duration = player.duration.takeIf { it > 0L } ?: durationMs
@@ -179,11 +182,54 @@ fun PlayerScreen(
         onBack()
     }
 
+    /** Geser posisi putar (dipakai ketuk dua kali kiri/kanan). */
+    fun seekBy(deltaMs: Long) {
+        val duration = player.duration.takeIf { it > 0L } ?: durationMs
+        val target = (player.currentPosition + deltaMs)
+            .coerceIn(0L, duration.coerceAtLeast(0L))
+        player.seekTo(target)
+        positionMs = target
+        if (ended && deltaMs < 0L) {
+            ended = false
+            player.play()
+        }
+    }
+
     val stageBack: () -> Unit = {
         if (fullscreen) onFullscreenChange(false) else leavePlayer()
     }
 
     BackHandler { stageBack() }
+
+    /** Kembali ke detik 0 / awal video (dipakai tombol prev di remote). */
+    fun seekToStart() {
+        player.seekTo(0L)
+        positionMs = 0L
+        if (ended) {
+            countdown = -1
+            ended = false
+            player.play()
+        }
+    }
+
+    // Tombol "next" (|>>) di remote head unit: langsung pindah ke video
+    // berikutnya dalam antrean, sama seperti tombol skip di layar.
+    // Tombol "prev" (|<<): kembali ke awal video (detik 0).
+    DisposableEffect(Unit) {
+        val unregisterNext = PlayerRemoteKeys.registerNext {
+            latestNextVideo?.let { next ->
+                saveProgress(false)
+                latestOnPlayVideo(next)
+            }
+        }
+        val unregisterPrevious = PlayerRemoteKeys.registerPrevious {
+            seekToStart()
+        }
+        onDispose {
+            unregisterNext()
+            unregisterPrevious()
+        }
+    }
 
     DisposableEffect(view) {
         val previous = view.keepScreenOn
@@ -207,31 +253,9 @@ fun PlayerScreen(
         }
     }
 
-    // Nilai ikon status bar halaman utama (beranda), ditangkap saat player baru
-    // dibuka (sebelum efek pertama berjalan). Dipakai untuk mengembalikan status
-    // bar ke tampilan beranda saat PIP (minimized).
-    val homeStatusBarLight = remember {
-        (context as? android.app.Activity)?.window?.let { window ->
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars
-        }
-    }
-
-    // Halaman tonton memakai status bar hitam (seperti YouTube), jadi ikon
-    // status bar dibuat putih selama halaman ini terbuka lalu dikembalikan.
-    // Saat PIP (minimized), status bar dikembalikan ke tampilan halaman utama
-    // (ikon gelap/terang mengikuti tema), sama seperti beranda.
-    DisposableEffect(view, minimized) {
-        val window = (context as? android.app.Activity)?.window ?: return@DisposableEffect onDispose {}
-        val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = if (minimized) {
-            homeStatusBarLight ?: false
-        } else {
-            false
-        }
-        onDispose {
-            controller.isAppearanceLightStatusBars = homeStatusBarLight ?: false
-        }
-    }
+    // Halaman tonton memakai status bar hitam (seperti YouTube). Warna ikon
+    // status bar diatur terpusat di LalaTubeTheme (lihat LalaTubeApp) supaya
+    // tidak ditimpa efek tema saat recompose.
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -297,6 +321,14 @@ fun PlayerScreen(
         }
     }
 
+    // Petunjuk "-10 / +10 detik" hilang sendiri setelah ketuk dua kali.
+    LaunchedEffect(seekHint) {
+        if (seekHint != 0) {
+            delay(700L)
+            seekHint = 0
+        }
+    }
+
     LaunchedEffect(ended, nextVideo?.uri) {
         if (ended && nextVideo != null) {
             for (tick in 6 downTo 1) {
@@ -330,15 +362,40 @@ fun PlayerScreen(
     val showControls = controlsVisible || ended || errorMessage != null
 
     val playerStage: @Composable (Modifier) -> Unit = { stageModifier ->
-    val dragThreshold = with(density) { 120.dp.toPx() }
     Box(
         modifier = stageModifier
             .background(Color.Black)
-            .pointerInput(Unit) {
+            .pointerInput(minimized, fullscreen) {
+                // Swipe ke bawah: dari layar penuh kembali ke player normal,
+                // dari player normal minimize (PIP), seperti tombol back.
+                // Swipe ke atas = layar penuh.
+                // Jarak geser diakumulasi karena satu event drag hanya membawa
+                // pergeseran kecil; jangan dibandingkan per event.
+                val dragThreshold = 80.dp.toPx()
+                var draggedDistance = 0f
+                var gestureHandled = false
                 detectDragGestures(
-                    onDrag = { _, dragDelta ->
-                        if (!minimized && dragDelta.y > dragThreshold) {
-                            onMinimize()
+                    onDragStart = {
+                        draggedDistance = 0f
+                        gestureHandled = false
+                    },
+                    onDragEnd = { draggedDistance = 0f },
+                    onDragCancel = { draggedDistance = 0f },
+                    onDrag = { change, dragAmount ->
+                        draggedDistance += dragAmount.y
+                        if (gestureHandled) return@detectDragGestures
+                        when {
+                            draggedDistance > dragThreshold -> {
+                                gestureHandled = true
+                                change.consume()
+                                if (fullscreen) onFullscreenChange(false) else onMinimize()
+                            }
+
+                            !fullscreen && draggedDistance < -dragThreshold -> {
+                                gestureHandled = true
+                                change.consume()
+                                onFullscreenChange(true)
+                            }
                         }
                     },
                 )
@@ -362,9 +419,21 @@ fun PlayerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) {
-                    detectTapGestures {
-                        controlsVisible = !controlsVisible
-                    }
+                    detectTapGestures(
+                        onDoubleTap = { offset ->
+                            // Seperti YouTube: kiri mundur 10 detik, kanan maju 10 detik.
+                            if (offset.x < size.width / 2f) {
+                                seekBy(-10_000L)
+                                seekHint = -1
+                            } else {
+                                seekBy(10_000L)
+                                seekHint = 1
+                            }
+                        },
+                        onTap = {
+                            controlsVisible = !controlsVisible
+                        },
+                    )
                 },
         )
 
@@ -537,6 +606,13 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        // Tombol prev: kembali ke detik 0 / awal video.
+                        PlayerControlButton(
+                            icon = Icons.Rounded.SkipPrevious,
+                            description = "Kembali ke awal video",
+                            onClick = { seekToStart() },
+                        )
+                        Spacer(Modifier.width(16.dp))
                         PlayerControlButton(
                             icon = Icons.Rounded.Replay10,
                             description = "Mundur 10 detik",
@@ -595,6 +671,33 @@ fun PlayerScreen(
                         }
                     }
                     Spacer(Modifier.height(6.dp))
+                }
+            }
+        }
+
+        if (seekHint != 0 && errorMessage == null) {
+            Box(
+                modifier = Modifier
+                    .align(if (seekHint < 0) Alignment.CenterStart else Alignment.CenterEnd)
+                    .padding(horizontal = 56.dp)
+                    .size(92.dp)
+                    .background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = if (seekHint < 0) Icons.Rounded.Replay10
+                        else Icons.Rounded.Forward10,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(36.dp),
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = if (seekHint < 0) "-10 detik" else "+10 detik",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
                 }
             }
         }

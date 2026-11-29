@@ -23,6 +23,8 @@ import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Refresh
@@ -35,6 +37,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -57,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lalatube.offline.UiState
+import com.lalatube.offline.data.ScanRoot
 import com.lalatube.offline.data.ThemeMode
 import com.lalatube.offline.ui.components.OfflineBadge
 import com.lalatube.offline.util.codecLabel
@@ -66,6 +70,7 @@ import com.lalatube.offline.util.relativeDate
 fun SettingsScreen(
     state: UiState,
     onPickFolder: () -> Unit,
+    onRemoveFolder: (ScanRoot) -> Unit,
     onRescan: () -> Unit,
     onAutoDetect: () -> Unit,
     onForgetFolder: () -> Unit,
@@ -128,10 +133,59 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     )
                     Text(
-                        text = state.treeName ?: "Belum ada folder dipilih",
+                        text = when {
+                            state.folders.size > 1 -> "${state.folders.size} folder dipantau"
+                            state.folders.size == 1 -> state.folders.first().name
+                            else -> state.treeName ?: "Belum ada folder dipilih"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+            if (state.folders.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                state.folders.forEach { folder ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Folder,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                        Spacer(Modifier.width(9.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = folder.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = folder.path ?: "Folder dari aplikasi dokumen",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = { onRemoveFolder(folder) },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Hapus folder ${folder.name}",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -139,7 +193,7 @@ fun SettingsScreen(
                 Button(onClick = onPickFolder) {
                     Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(7.dp))
-                    Text(if (state.treeName == null) "Pilih folder" else "Ganti folder")
+                    Text("Tambah folder")
                 }
                 FilledTonalButton(
                     onClick = onRescan,
@@ -200,7 +254,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 TextButton(onClick = { confirmForget = true }) {
                     Text(
-                        text = "Lupakan folder ini",
+                        text = "Lupakan semua folder",
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -460,11 +514,11 @@ fun SettingsScreen(
     if (confirmForget) {
         AlertDialog(
             onDismissRequest = { confirmForget = false },
-            title = { Text("Lupakan folder?") },
+            title = { Text("Lupakan semua folder?") },
             text = {
                 Text(
-                    "Folder akan dilepas dari LalaTube. File video di flashdisk tidak dihapus. " +
-                        "Riwayat dan favorit tetap tersimpan jika folder yang sama dipilih lagi.",
+                    "Semua folder akan dilepas dari LalaTube, termasuk mode cari otomatis. " +
+                        "File video di penyimpanan tidak dihapus.",
                 )
             },
             confirmButton = {

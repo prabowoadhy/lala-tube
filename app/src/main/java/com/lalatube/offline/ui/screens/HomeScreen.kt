@@ -143,7 +143,8 @@ fun HomeScreen(
             !state.hasAccess -> EmptyState(
                 title = "Video offline, tanpa internet",
                 description = "Colokkan flashdisk berisi video, lalu pilih foldernya. " +
-                    "Setelah dipilih, LalaTube mengingat folder itu sampai flashdisk dicabut.",
+                    "Bisa lebih dari satu folder, misalnya flashdisk dan penyimpanan internal. " +
+                    "LalaTube mengingat folder yang dipilih.",
                 primaryLabel = "Pilih folder di flashdisk",
                 onPrimary = onPickFolder,
                 modifier = modifier,
@@ -155,7 +156,7 @@ fun HomeScreen(
                     "yang sudah dipilih, lalu pindai ulang.",
                 primaryLabel = "Pindai ulang",
                 onPrimary = onRescan,
-                secondaryLabel = "Pilih folder lain",
+                secondaryLabel = "Tambah folder",
                 onSecondary = onPickFolder,
                 modifier = modifier,
             )

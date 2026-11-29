@@ -90,8 +90,10 @@ private object Tabs {
 }
 
 /** Ukuran player kecil (minimized/popup pojok kanan bawah), proporsi 16:9. */
-private const val MinimizedPlayerWidthDp = 180
-private const val MinimizedPlayerHeightDp = 101
+// Ukuran mengikuti PIP YouTube di head unit (sekitar 28% lebar layar):
+// 288 x 162 dp setara 576 x 324 px pada layar 1000 x 600 dp.
+private const val MinimizedPlayerWidthDp = 288
+private const val MinimizedPlayerHeightDp = 162
 
 private data class NavDestination(
     val tab: String,
@@ -217,7 +219,14 @@ fun LalaTubeApp(viewModel: MainViewModel) {
         tab = Tabs.HOME
     }
 
-    LalaTubeTheme(themeMode = state.themeMode) {
+    LalaTubeTheme(
+        themeMode = state.themeMode,
+        // Halaman pemutar (kecuali PIP) punya latar status bar hitam, jadi
+        // ikon status bar harus selalu putih. Tanpa override ini, SideEffect
+        // tema mode terang akan mengembalikan ikon menjadi gelap setiap kali
+        // layar recompose dan ikon jadi tidak terlihat di atas latar hitam.
+        darkStatusBarIcons = if (activeVideo != null && !isMinimized) false else null,
+    ) {
         Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             // ============================================================
             // LAPIS 1: Halaman utama — SELALU dirender, satu-satunya.
@@ -334,6 +343,7 @@ fun LalaTubeApp(viewModel: MainViewModel) {
                                     Tabs.SETTINGS -> SettingsScreen(
                                         state = state,
                                         onPickFolder = pickFolder,
+                                        onRemoveFolder = viewModel::removeFolder,
                                         onRescan = viewModel::rescan,
                                         onAutoDetect = viewModel::autoDetect,
                                         onForgetFolder = viewModel::forgetFolder,
@@ -405,7 +415,11 @@ fun LalaTubeApp(viewModel: MainViewModel) {
                             tab = Tabs.HOME
                             viewModel.onFolderPathPicked(path, name)
                         },
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            // Beri jarak dari status bar & navigation bar sistem supaya
+                            // tombol bawaan head unit tidak menumpuk di atas judul.
+                            .windowInsetsPadding(WindowInsets.safeDrawing),
                     )
                 }
             }
@@ -435,18 +449,19 @@ fun LalaTubeApp(viewModel: MainViewModel) {
                         },
                         onPlayVideo = { next ->
                             playerId = next.uri
-                            playerFullscreen = false
-                            isMinimized = false
+                            // Pertahankan mode tampilan saat ganti video:
+                            // fullscreen tetap fullscreen (tombol next remote
+                            // maupun putar otomatis), PIP tetap PIP.
+                            playerFullscreen = playerFullscreen && !isMinimized
                         },
                         onProgress = viewModel::updateProgress,
                         onToggleFavorite = { viewModel.toggleFavorite(video.uri) },
                         onOpenChannel = { channel ->
-                            // Pindah ke halaman kanal; pemutar ditutup tetapi
-                            // posisi tontonan tetap disimpan saat keluar.
-                            playerId = null
+                            // Seperti YouTube: video tetap diputar di PIP sambil
+                            // halaman kanal dibuka, jadi tontonan tidak terputus.
                             playerFullscreen = false
-                            isMinimized = false
-                            channelName = channel
+                            isMinimized = true
+                            openChannel(channel)
                         },
                         onMinimize = {
                             isMinimized = true

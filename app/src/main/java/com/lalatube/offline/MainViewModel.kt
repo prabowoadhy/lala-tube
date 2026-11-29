@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lalatube.offline.data.FolderAccessException
 import com.lalatube.offline.data.LibraryRepository
+import com.lalatube.offline.data.ScanRoot
 import com.lalatube.offline.data.StorageAccess
 import com.lalatube.offline.data.ThemeMode
 import com.lalatube.offline.data.Video
@@ -23,9 +24,9 @@ import kotlin.random.Random
 data class UiState(
     val initialized: Boolean = false,
     val videos: List<Video> = emptyList(),
+    /** Folder yang sedang dipantau. Bisa lebih dari satu (FD + internal). */
+    val folders: List<ScanRoot> = emptyList(),
     val treeName: String? = null,
-    val treeUri: String? = null,
-    val folderPath: String? = null,
     val hasAccess: Boolean = false,
     val isScanning: Boolean = false,
     val scanDone: Int = 0,
@@ -55,13 +56,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Riwayat dari versi lama bisa melebihi batas; rapikan sekali di sini.
             val saved = loaded.prunedHistory().sortedByNewest()
             if (saved != loaded) repository.saveVideos(saved)
-            val tree = repository.treeUri
+            val roots = repository.roots
             val hasFolder = repository.hasFolder()
             val hasAccess = when {
                 repository.mediaStoreMode -> true
-                repository.folderPath != null -> true
-                tree != null -> repository.hasPersistedPermission(tree)
-                else -> false
+                roots.isEmpty() -> false
+                else -> roots.any { root ->
+                    root.path != null ||
+                        root.treeUri?.let { repository.hasPersistedPermission(Uri.parse(it)) } == true
+                }
             }
             _uiState.update {
                 it.copy(
@@ -69,9 +72,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // Katalog lama hanya ditampilkan kalau masih ada folder terpilih.
                     // Favorit/riwayat tetap tersimpan dan kembali saat folder dipilih lagi.
                     videos = if (hasFolder) saved else emptyList(),
-                    treeName = if (hasFolder) repository.treeName else null,
-                    treeUri = tree?.toString(),
-                    folderPath = repository.folderPath,
+                    folders = roots,
+                    treeName = if (hasFolder) currentSourceLabel(roots) else null,
                     hasAccess = hasAccess,
                     themeMode = repository.themeMode,
                     safeMode = repository.safeMode,
@@ -101,11 +103,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val persisted = runCatching { repository.takePersistedPermission(uri) }
                 .getOrDefault(false)
             val name = repository.displayNameFor(uri)
-            repository.storeTree(uri, name)
+            repository.setMediaStoreMode(false)
+            if (!repository.storeTree(uri, name)) {
+                _uiState.update { it.copy(message = "Folder itu sudah ada di daftar.") }
+                return@launch
+            }
+            val folders = repository.roots
             _uiState.update {
                 it.copy(
-                    treeName = name,
-                    treeUri = uri.toString(),
+                    folders = folders,
+                    treeName = currentSourceLabel(folders),
                     hasAccess = true,
                     message = null,
                 )
@@ -134,18 +141,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onFolderPathPicked(path: String, name: String) {
         viewModelScope.launch {
             repository.setMediaStoreMode(false)
-            repository.storeFolderPath(path, name)
+            if (!repository.storeFolderPath(path, name)) {
+                _uiState.update {
+                    it.copy(
+                        message = "Folder itu sudah ada di daftar.",
+                        folders = repository.roots,
+                    )
+                }
+                return@launch
+            }
+            val folders = repository.roots
             _uiState.update {
                 it.copy(
-                    treeName = name,
-                    treeUri = null,
-                    folderPath = path,
+                    folders = folders,
+                    treeName = currentSourceLabel(folders),
                     hasAccess = true,
                     message = null,
                 )
             }
             scan(showToastOnError = true)
         }
+    }
+
+    /** Lepas satu folder dari daftar pantau lalu pindai ulang sisanya. */
+    fun removeFolder(folder: ScanRoot) {
+        repository.removeRoot(folder)
+        val folders = repository.roots
+        if (!repository.hasFolder()) {
+            scanJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    videos = emptyList(),
+                    folders = emptyList(),
+                    treeName = null,
+                    hasAccess = false,
+                    isScanning = false,
+                    scanDone = 0,
+                    scanTotal = 0,
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                folders = folders,
+                treeName = currentSourceLabel(folders),
+            )
+        }
+        scan(showToastOnError = false)
     }
 
     /**
@@ -158,9 +201,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.forgetTreeKeepMode()
             _uiState.update {
                 it.copy(
-                    treeName = "Semua video di perangkat",
-                    treeUri = null,
-                    folderPath = null,
+                    folders = emptyList(),
+                    treeName = currentSourceLabel(emptyList()),
                     hasAccess = true,
                     message = null,
                 )
@@ -202,19 +244,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     },
                 )
                 val sorted = result.videos.sortedByNewest()
-                val path = repository.folderPath
-                val tree = repository.treeUri
-                when {
-                    path != null -> repository.storeFolderPath(path, result.treeName)
-                    tree != null -> repository.storeTree(tree, result.treeName)
-                    repository.mediaStoreMode -> Unit // Mode cadangan tidak punya folder.
-                    else -> throw IllegalStateException("Folder video belum dipilih.")
-                }
+                val folders = repository.roots
                 _uiState.update {
                     it.copy(
                         videos = sorted,
-                        treeName = result.treeName,
-                        folderPath = path,
+                        folders = folders,
+                        treeName = currentSourceLabel(folders) ?: result.treeName,
                         hasAccess = true,
                         isScanning = false,
                         scanDone = sorted.size,
@@ -227,9 +262,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 throw exception
             } catch (exception: Exception) {
                 val accessLost = exception is FolderAccessException ||
-                    exception is SecurityException ||
-                    (!repository.mediaStoreMode && repository.folderPath == null &&
-                        !repository.hasPersistedPermission(repository.treeUri ?: Uri.EMPTY))
+                    exception is SecurityException
                 _uiState.update {
                     it.copy(
                         isScanning = false,
@@ -305,9 +338,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 videos = emptyList(),
+                folders = emptyList(),
                 treeName = null,
-                treeUri = null,
-                folderPath = null,
                 hasAccess = false,
                 isScanning = false,
                 scanDone = 0,
@@ -325,6 +357,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun crashLogFile(): File = File(getApplication<Application>().filesDir, "last-crash.txt")
+
+    /** Label ringkas sumber video untuk kartu Pengaturan. */
+    private fun currentSourceLabel(roots: List<ScanRoot>): String? = when {
+        repository.mediaStoreMode -> "Semua video di perangkat"
+        roots.isEmpty() -> null
+        roots.size == 1 -> roots.first().name
+        else -> "${roots.size} folder"
+    }
 
     /** Seed acak baru untuk mengubah susunan video di beranda dan rekomendasi. */
     private fun newShuffleSeed(): Long = Random.nextLong()

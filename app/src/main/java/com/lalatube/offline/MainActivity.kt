@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -15,6 +16,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.lalatube.offline.util.PlayerRemoteKeys
 
 class MainActivity : ComponentActivity() {
 
@@ -70,6 +72,17 @@ class MainActivity : ComponentActivity() {
             receiverRegistered = false
         }
         super.onStop()
+    }
+
+    /**
+     * Tombol media di remote (mis. "next" |>> dan "prev" |<<) biasanya tidak
+     * melewati Compose, jadi ditangkap di sini dan diteruskan ke pemutar yang
+     * sedang terbuka. repeatCount dibatasi supaya menahan tombol tidak
+     * melompati banyak video.
+     */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (event.repeatCount == 0 && PlayerRemoteKeys.handle(keyCode)) return true
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

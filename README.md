@@ -67,6 +67,10 @@ Format video yang didukung: **MP4, MKV, WEBM, AVI, MOV, M4V, TS, 3GP, FLV, WMV**
 > **Catatan:** di Android 11 ke atas, akar penyimpanan tidak bisa dipilih langsung.
 > Pilih subfolder seperti `LalaTube`, bukan seluruh flashdisk.
 
+LalaTube bisa memantau **lebih dari satu folder**. Misalnya satu folder di flashdisk
+dan satu folder di penyimpanan internal. Setiap folder mengikuti aturan kanal yang
+sama, dan kanal dengan nama sama dari beberapa folder digabung menjadi satu kanal.
+
 ---
 
 ## Memilih Folder di Head Unit
@@ -77,11 +81,18 @@ Karena itu LalaTube memakai **browser folder bawaan sendiri**:
 1. Di Beranda, ketuk **Pilih folder di flashdisk**.
 2. Izinkan akses file bila diminta.
 3. Pilih penyimpanan: **Penyimpanan internal** atau **Flashdisk**.
-4. Telusuri folder, lalu ketuk **Pilih** pada folder yang diinginkan
+4. Telusuri folder, lalu ketuk **Tambah** pada folder yang diinginkan
    (mis. `LalaTube`).
+5. Untuk folder kedua (mis. di penyimpanan internal), buka **Pengaturan → Tambah
+   folder** lalu ulangi langkah 3–4.
 
-Folder yang dipilih **diingat** sampai flashdisk dicabut, jadi tidak perlu memilih
-ulang setiap menyalakan head unit.
+Folder yang dipilih **diingat** sampai dilepas lewat Pengaturan, jadi tidak perlu
+memilih ulang setiap menyalakan head unit. Folder yang sudah ada di daftar tidak
+bisa ditambahkan dua kali.
+
+> Pemindaian hanya membaca folder yang dipilih. Menambah folder kedua tidak membuat
+> pemindaian jauh lebih lambat; yang menentukan lama pemindaian adalah jumlah video
+> **baru** yang perlu dibaca metadata dan dibuatkan thumbnail-nya.
 
 ### Kalau folder tidak bisa dibuka
 
@@ -98,7 +109,7 @@ Cocok untuk head unit yang membatasi akses folder.
 | **Beranda** | Video terbaru, filter per kanal |
 | **Favorit** | Video yang ditandai bintang |
 | **Riwayat** | Video yang pernah/sedang ditonton |
-| **Pengaturan** | Ganti folder, pindai ulang, tema, mode aman, cek codec |
+| **Pengaturan** | Kelola folder, pindai ulang, tema, mode aman, cek codec |
 | **Cari** | Mencari judul video dan kanal |
 
 Di halaman tonton:
@@ -177,11 +188,13 @@ Arahkan fokus dengan tombol panah, tekan **OK/Enter** untuk memilih,
 
 ## Pengaturan Penting
 
-- **Ganti folder** — memilih folder video lain.
-- **Pindai ulang** — membaca ulang isi flashdisk setelah menambah video.
+- **Tambah folder** — memilih folder video lain. Bisa lebih dari satu folder, misalnya
+  flashdisk dan penyimpanan internal.
+- **Pindai ulang** — membaca ulang semua folder setelah menambah video.
   Jalankan ini setelah menyalin video baru.
 - **Cari otomatis semua video** — mode cadangan tanpa memilih folder.
-- **Lupakan folder ini** — melepas folder dari aplikasi. File di flashdisk **tidak
+- **Hapus folder (ikon tempat sampah)** — melepas satu folder dari daftar pantau.
+- **Lupakan semua folder** — melepas semua folder dari aplikasi. File video **tidak
   dihapus**; favorit dan riwayat tetap tersimpan dan akan kembali jika folder yang
   sama dipilih lagi.
 - **Mode aman** — melewati pembuatan thumbnail. Aktifkan jika aplikasi terasa berat

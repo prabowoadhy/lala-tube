@@ -370,7 +370,7 @@ private fun FolderList(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Pakai folder ini",
+                        text = "Tambah folder ini",
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.SemiBold,
                         ),
@@ -383,6 +383,13 @@ private fun FolderList(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    Text(
+                        text = "Folder yang sudah dipilih tetap dipakai.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 Spacer(Modifier.width(10.dp))
                 Button(onClick = { onUse(currentPath) }) {
@@ -392,7 +399,7 @@ private fun FolderList(
                         modifier = Modifier.size(17.dp),
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("Pilih")
+                    Text("Tambah")
                 }
             }
         }

@@ -41,6 +41,7 @@ class LibraryRepository(private val context: Context) {
 
     companion object {
         private const val PREFS = "lalatube_prefs"
+        private const val KEY_ROOTS = "scan_roots"
         private const val KEY_TREE_URI = "tree_uri"
         private const val KEY_TREE_NAME = "tree_name"
         private const val KEY_FOLDER_PATH = "folder_path"
@@ -81,17 +82,11 @@ class LibraryRepository(private val context: Context) {
             .orEmpty()
     }
 
-    var treeUri: Uri? = prefs.getString(KEY_TREE_URI, null)?.let(Uri::parse)
-        private set
-
-    var treeName: String? = prefs.getString(KEY_TREE_NAME, null)
-        private set
-
     /**
-     * Folder yang dipilih lewat browser bawaan aplikasi. Kalau ini terisi, pemindaian
-     * memakai akses file langsung dan tidak bergantung pada DocumentsUI/SAF.
+     * Daftar folder yang dipantau. Bisa lebih dari satu, misalnya folder di
+     * flashdisk dan folder di penyimpanan internal.
      */
-    var folderPath: String? = prefs.getString(KEY_FOLDER_PATH, null)
+    var roots: List<ScanRoot> = loadRoots()
         private set
 
     /**
@@ -155,54 +150,55 @@ class LibraryRepository(private val context: Context) {
         return false
     }
 
-    fun storeTree(uri: Uri, name: String) {
-        treeUri = uri
-        treeName = name
-        folderPath = null
-        prefs.edit()
-            .putString(KEY_TREE_URI, uri.toString())
-            .putString(KEY_TREE_NAME, name)
-            .remove(KEY_FOLDER_PATH)
-            .apply()
+    /** Tambahkan folder. Mengembalikan false kalau folder itu sudah terdaftar. */
+    fun addRoot(root: ScanRoot): Boolean {
+        if (root.key.isBlank()) return false
+        if (roots.any { it.key == root.key }) return false
+        roots = roots + root
+        persistRoots()
+        return true
     }
 
-    /** Menyimpan folder hasil browser bawaan. Izin SAF lama dilepas. */
-    fun storeFolderPath(path: String, name: String) {
-        releaseTreePermission()
-        folderPath = path
-        treeUri = null
-        treeName = name
-        prefs.edit()
-            .putString(KEY_FOLDER_PATH, path)
-            .putString(KEY_TREE_NAME, name)
-            .remove(KEY_TREE_URI)
-            .apply()
+    /** Lepas satu folder dari daftar pantau. File aslinya tidak disentuh. */
+    fun removeRoot(root: ScanRoot) {
+        if (roots.none { it.key == root.key }) return
+        root.treeUri?.let { releaseTreePermission(Uri.parse(it)) }
+        roots = roots.filterNot { it.key == root.key }
+        persistRoots()
     }
 
-    /** Hapus folder terpilih tetapi pertahankan mode MediaStore. */
+    /** Tambahkan folder SAF. Mengembalikan false kalau sudah terdaftar. */
+    fun storeTree(uri: Uri, name: String): Boolean =
+        addRoot(ScanRoot(treeUri = uri.toString(), name = name))
+
+    /** Tambahkan folder hasil browser bawaan aplikasi. */
+    fun storeFolderPath(path: String, name: String): Boolean =
+        addRoot(ScanRoot(path = path, name = name))
+
+    /** Hapus semua folder terpilih tetapi pertahankan mode MediaStore. */
     fun forgetTreeKeepMode() {
-        releaseTreePermission()
-        folderPath = null
-        treeUri = null
-        prefs.edit()
-            .remove(KEY_TREE_URI)
-            .remove(KEY_FOLDER_PATH)
-            .apply()
+        releaseAllTreePermissions()
+        roots = emptyList()
+        persistRoots()
     }
 
-    private fun releaseTreePermission() {
-        treeUri?.let { uri ->
-            runCatching {
-                context.contentResolver.releasePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                )
-            }
+    private fun releaseTreePermission(uri: Uri) {
+        runCatching {
+            context.contentResolver.releasePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+    }
+
+    private fun releaseAllTreePermissions() {
+        roots.forEach { root ->
+            root.treeUri?.let { releaseTreePermission(Uri.parse(it)) }
         }
     }
 
     /** Apakah sudah ada folder yang bisa dipindai, dari sumber mana pun. */
-    fun hasFolder(): Boolean = mediaStoreMode || folderPath != null || treeUri != null
+    fun hasFolder(): Boolean = mediaStoreMode || roots.isNotEmpty()
 
     suspend fun displayNameFor(uri: Uri): String = withContext(Dispatchers.IO) {
         runCatching { DocumentFile.fromTreeUri(context, uri)?.name }.getOrNull()
@@ -211,16 +207,64 @@ class LibraryRepository(private val context: Context) {
     }
 
     fun forgetTree() {
-        releaseTreePermission()
-        treeUri = null
-        treeName = null
-        folderPath = null
+        releaseAllTreePermissions()
+        roots = emptyList()
         mediaStoreMode = false
         prefs.edit()
+            .remove(KEY_ROOTS)
             .remove(KEY_TREE_URI)
             .remove(KEY_TREE_NAME)
             .remove(KEY_FOLDER_PATH)
             .remove(KEY_MEDIA_STORE)
+            .apply()
+    }
+
+    /** Muat daftar folder, termasuk migrasi dari versi yang hanya mendukung satu folder. */
+    private fun loadRoots(): List<ScanRoot> {
+        val stored = prefs.getString(KEY_ROOTS, null)
+        if (stored != null) {
+            return runCatching {
+                val array = JSONArray(stored)
+                (0 until array.length()).mapNotNull { index ->
+                    val json = array.optJSONObject(index) ?: return@mapNotNull null
+                    val path = json.optString("path").takeIf { it.isNotBlank() }
+                    val treeUri = json.optString("treeUri").takeIf { it.isNotBlank() }
+                    if (path == null && treeUri == null) return@mapNotNull null
+                    ScanRoot(
+                        path = path,
+                        treeUri = treeUri,
+                        name = json.optString("name").takeIf { it.isNotBlank() }
+                            ?: "Folder video",
+                    )
+                }
+            }.getOrDefault(emptyList())
+        }
+
+        val legacyName = prefs.getString(KEY_TREE_NAME, null) ?: "Folder video"
+        val legacyPath = prefs.getString(KEY_FOLDER_PATH, null)
+        val legacyTree = prefs.getString(KEY_TREE_URI, null)
+        return listOfNotNull(
+            legacyPath?.let { ScanRoot(path = it, name = legacyName) },
+            legacyTree?.let { ScanRoot(treeUri = it, name = legacyName) },
+        ).distinctBy { it.key }
+    }
+
+    private fun persistRoots() {
+        val array = JSONArray()
+        roots.forEach { root ->
+            array.put(
+                JSONObject().apply {
+                    root.path?.let { put("path", it) }
+                    root.treeUri?.let { put("treeUri", it) }
+                    put("name", root.name)
+                },
+            )
+        }
+        prefs.edit()
+            .putString(KEY_ROOTS, array.toString())
+            .remove(KEY_TREE_URI)
+            .remove(KEY_TREE_NAME)
+            .remove(KEY_FOLDER_PATH)
             .apply()
     }
 
@@ -247,58 +291,75 @@ class LibraryRepository(private val context: Context) {
         onProgress: (done: Int, total: Int) -> Unit,
         onPartial: (List<Video>) -> Unit = {},
     ): ScanResult = withContext(Dispatchers.IO) {
-        val path = folderPath
         val old = readLibrary()
         val found = mutableListOf<FoundFile>()
-        var rootName = "Video Offline"
+        val labels = mutableListOf<String>()
 
         if (mediaStoreMode) {
             // Cadangan: MediaStore hanya butuh izin media, tidak butuh akses folder.
             found.addAll(collectFromMediaStore())
-            rootName = "Flashdisk"
-        } else if (path != null) {
-            // Mode browser bawaan: akses file langsung, tanpa SAF/DocumentsUI.
-            val directory = File(path)
-            if (!directory.isDirectory) {
-                throw FolderAccessException(
-                    "Folder tidak ditemukan. Colokkan flashdisk lalu pilih foldernya lagi.",
-                )
-            }
-            // Bedakan "folder kosong" dari "folder gagal dibaca" supaya katalog lama
-            // tidak terhapus hanya karena flashdisk sedang tidak siap.
-            val children = runCatching { directory.listFiles() }.getOrNull()
-                ?: throw FolderAccessException(
-                    "Folder tidak dapat dibaca. Beri izin akses file, lalu pilih ulang foldernya.",
-                )
-            collectFromDirectory(directory, "", found, 0, children)
-            rootName = directory.name.takeIf { it.isNotBlank() } ?: "Folder video"
+            labels += "Flashdisk"
         } else {
-            val uri = treeUri ?: throw IllegalStateException("Folder video belum dipilih.")
-            val root = openTree(uri)
-                ?: throw FolderAccessException(
-                    "Folder tidak dapat dibuka. Pilih ulang folder di flashdisk.",
-                )
-            val readable = runCatching { root.exists() && root.canRead() }.getOrDefault(false)
-            if (!readable) {
-                throw FolderAccessException(
-                    "Folder tidak dapat dibaca. Colokkan flashdisk lalu pilih foldernya lagi.",
-                )
+            if (roots.isEmpty()) throw IllegalStateException("Folder video belum dipilih.")
+            // Pindai setiap folder terpilih. Kalau salah satu tidak bisa dibaca,
+            // seluruh pemindaian dibatalkan supaya katalog & favorit folder lain
+            // tidak ikut terhapus saat flashdisk sedang dicabut.
+            for (root in roots) {
+                val label = root.name.takeIf { it.isNotBlank() } ?: "Folder video"
+                labels += label
+                val path = root.path
+                if (path != null) {
+                    // Mode browser bawaan: akses file langsung, tanpa SAF/DocumentsUI.
+                    val directory = File(path)
+                    if (!directory.isDirectory) {
+                        throw FolderAccessException(
+                            "Folder \"$label\" tidak ditemukan. Colokkan flashdisk lalu " +
+                                "pilih foldernya lagi.",
+                        )
+                    }
+                    // Bedakan "folder kosong" dari "folder gagal dibaca" supaya katalog
+                    // lama tidak terhapus hanya karena flashdisk sedang tidak siap.
+                    val children = runCatching { directory.listFiles() }.getOrNull()
+                        ?: throw FolderAccessException(
+                            "Folder \"$label\" tidak dapat dibaca. Beri izin akses file, " +
+                                "lalu pilih ulang foldernya.",
+                        )
+                    collectFromDirectory(directory, "", found, 0, children)
+                } else {
+                    val uri = root.treeUri?.let(Uri::parse) ?: continue
+                    val tree = openTree(uri)
+                        ?: throw FolderAccessException(
+                            "Folder \"$label\" tidak dapat dibuka. Pilih ulang folder di flashdisk.",
+                        )
+                    val readable = runCatching { tree.exists() && tree.canRead() }
+                        .getOrDefault(false)
+                    if (!readable) {
+                        throw FolderAccessException(
+                            "Folder \"$label\" tidak dapat dibaca. Colokkan flashdisk lalu " +
+                                "pilih foldernya lagi.",
+                        )
+                    }
+                    val rootChildren = runCatching { tree.listFiles() }.getOrNull()
+                        ?: throw FolderAccessException(
+                            "Folder \"$label\" tidak dapat dibaca. Colokkan flashdisk lalu " +
+                                "pilih foldernya lagi.",
+                        )
+                    collectVideos(tree, "", found, 0, rootChildren)
+                }
             }
-            val rootChildren = runCatching { root.listFiles() }.getOrNull()
-                ?: throw FolderAccessException(
-                    "Folder tidak dapat dibaca. Colokkan flashdisk lalu pilih foldernya lagi.",
-                )
-            collectVideos(root, "", found, 0, rootChildren)
-            rootName = root.name?.takeIf { it.isNotBlank() } ?: "Folder video"
         }
-        onProgress(0, found.size)
+
+        // Jaga-jaga kalau ada folder yang saling tumpang tindih.
+        val items = found.distinctBy { it.uri.toString() }
+        val rootName = labels.distinct().joinToString(" + ").ifBlank { "Video Offline" }
+        onProgress(0, items.size)
 
         // Satu gambar profil per kanal cukup; disalin sekali lalu dipakai semua
         // video di kanal tersebut.
         val avatarCache = HashMap<String, String?>()
         fun avatarFor(channel: String): String? {
             if (avatarCache.containsKey(channel)) return avatarCache[channel]
-            val source = found.firstOrNull {
+            val source = items.firstOrNull {
                 it.channel == channel && (it.avatarFile != null || it.avatarUri != null)
             }
             val saved = source?.let { saveChannelAvatar(it) }
@@ -306,9 +367,9 @@ class LibraryRepository(private val context: Context) {
             return saved
         }
 
-        val result = ArrayList<Video>(found.size)
+        val result = ArrayList<Video>(items.size)
         val pending = ArrayList<Int>()
-        found.forEachIndexed { index, item ->
+        items.forEachIndexed { index, item ->
             val previous = old[item.uri.toString()]
             val cacheValid = previous != null &&
                 previous.lastModified == item.lastModified &&
@@ -338,7 +399,7 @@ class LibraryRepository(private val context: Context) {
         var sinceSave = 0
         pending.forEachIndexed { position, index ->
             coroutineContext.ensureActive()
-            val item = found[index]
+            val item = items[index]
             val previous = old[item.uri.toString()]
             result[index] = enrichVideo(item, previous, result[index])
             sinceSave++
